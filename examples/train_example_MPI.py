@@ -2,8 +2,9 @@
 # Author: Leo A. Bianchi    email: l.a.bianchi@astro.uio.no   
 # 
 # 
-# Example script to train multiple networks in parallel through MPI.
+# Example script to train 5 networks in parallel through MPI.
 # A training dataset can be generated with the module utils.DatasetGenerator
+# and saved with torch.save({"X": X, "y": y}, file_path)
 # 
 # RUN WITH:
 # mpirun -n 5 python -u train_example_MPI.py 
@@ -25,6 +26,8 @@ def flops(dims):
     return count
 
 if __name__ == '__main__':
+
+    #Shapes
     dims_s = [
         [9,16,16,16,16,1],
         [9,32,32,32,1],
@@ -32,7 +35,7 @@ if __name__ == '__main__':
         [9,64,32,1],
         [9,64,32,16,1],
         ]
-    
+    #Trainin batch size per-network
     train_batch_size_s = [
         2048,
         4096,
@@ -40,7 +43,7 @@ if __name__ == '__main__':
         4096,
         4096,
     ]
-
+    #devices assigned to each NN
     devices = [
         'cuda:0',
         'cuda:0',
@@ -56,7 +59,7 @@ if __name__ == '__main__':
     nthread = round(flops(dims_s[rank])/np.sum([flops(dims_s[i]) for i in range(len(dims_s))])*os.cpu_count())
     torch.set_num_threads(nthread)
 
-    train_data = torch.load("your_train_dataset.pt")
+    train_data = torch.load("your_train_dataset.pt", weights_only=False)
     dataset_unnorm = VectorScalarDataset(train_data['X'], train_data["y"])
     del train_data
 
@@ -71,9 +74,9 @@ if __name__ == '__main__':
         "data_device"           : torch.device(devices[rank]),
         "MPI_rank"              : rank,
         "print_log"             : True,
-        "max_epochs"            : 4000,
+        "max_epochs"            : 2000,
         "train_batch_size"      : train_batch_size_s[rank],
-        "valid_batch_size"      : 16384, #8192,
+        "valid_batch_size"      : 16384,
         "loss_criterion"        : nn.HuberLoss(delta=1),
         "plot_outpath"          : f'NN_example{rank}_training.png',
         "num_workers"           : 12,
