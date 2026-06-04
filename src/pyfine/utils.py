@@ -1,4 +1,8 @@
 import torch
+import time
+import numpy as np
+from scipy.stats import qmc
+from joblib import Parallel, delayed
 from torch.utils.data import Dataset
 
 class VectorScalarDataset(Dataset):
@@ -127,3 +131,104 @@ class FastTensorDataLoader:
             def __init__(self, length): self.length = length
             def __len__(self): return self.length
         return DatasetMock(self.dataset_len)
+
+
+class DatasetGenerator:
+    """
+    Takes care of generating efficiently through parallel multiprocessing a dataset to train a
+    neural network to approximate a function f.
+    """
+    def __init__(self, f:callable, double_prec = False):
+        self.f = f
+        self.dtype = torch.float64 if double_prec else torch.float32
+
+    def _process_batch(self, batch, extra_args):
+        n_batch = batch.shape[0]
+        t0 = time.time()
+        batch_vals = []
+        for i in range(n_batch):
+            # Extract the samples for this specific iteration
+            p = batch[i,:]
+            res = self.f(*p, *extra_args) if extra_args is not None else self.f(*p)
+            batch_vals.append(res)
+        dt = time.time() - t0
+        print(f"Batch done, time per sample: {(dt/n_batch):.3f} s")
+        return torch.tensor(batch_vals, dtype=torch.float64)
+    
+    def generate_uniform(self, 
+                n:int, 
+                low_bounds:np.typing.NDArray, 
+                upp_bounds:np.typing.NDArray, 
+                n_batches, n_cores:int=-1, extra_args=None):
+        """
+        Generates a training dataset composed by `n` uniformly distributed samples within the 
+        given `samp_intervals` and the corresponding targets given by the values of f.
+
+        Arguments:
+        - n (int): number of samples to generate.
+        - low_bounds: Array-like of the same length as the number of parameters f depends on, in the correct order
+        - upp_bounds: Array-like of the same length as the number of parameters f depends on, in the correct order
+        - nbatches: number of batches to generate the dataset in parallel. Useful if the call of f is slow.
+        - ncores: number of cores to generate the dataset in parallel. Useful if the call of f is slow.
+        - extra_args: iterable with extra fixed arguments for f.
+
+        Returns:
+        - X: samples for the parameters, the inputs for the network to be trained on.
+        - y: the corresponding values of f, the targets for the network to be trained on.
+        """
+        assert len(low_bounds) == len(upp_bounds), "boundaries arrays must match in length"
+        ndim = len(low_bounds)
+        raw_samples = np.random.uniform(0.0, 1.0, size=(n, ndim))
+        samples = low_bounds + (upp_bounds - low_bounds) * raw_samples
+        batches = np.array_split(samples, n_batches)
+        t0 = time.time()
+        results = Parallel(n_jobs=n_cores)(
+                delayed(self._process_batch)(batch, extra_args) 
+                for batch in batches
+            )
+        dt = time.time() - t0
+        print(f"Dataset generated, total time per sample: {dt/n:.6f} s")
+        X = torch.from_numpy(samples)
+        y = torch.cat(results)
+        return X, y
+    
+    def generate_sobol(self, 
+                m:int, 
+                low_bounds:np.typing.NDArray, 
+                upp_bounds:np.typing.NDArray, 
+                n_batches, n_cores:int=-1, extra_args=None):
+        """
+        Employs a Quasi-Monte Carlo Sobol sequence sampler to generate a training dataset composed 
+        by 2**m samples of the parameters of f within the given `samp_intervals`,
+          and the corresponding targets given by the values of f.
+        It is useful to cover efficiently high-dimensional spaces.
+
+        Arguments:
+        - m (int): exponent of 2 to give the numer of samples to generate: 2**m.
+        - low_bounds: Array-like of the same length as the number of parameters f depends on, in the correct order
+        - upp_bounds: Array-like of the same length as the number of parameters f depends on, in the correct order
+        - nbatches: number of batches to generate the dataset in parallel. Useful if the call of f is slow.
+        - ncores: number of cores to generate the dataset in parallel. Useful if the call of f is slow.
+        - extra_args: iterable with extra fixed arguments for f.
+
+        Returns:
+        - X: samples for the parameters, the inputs for the network to be trained on.
+        - y: the corresponding values of f, the targets for the network to be trained on.
+        """
+        assert len(low_bounds) == len(upp_bounds), "boundaries arrays must match in length"
+        ndim = len(low_bounds)
+
+        sampler = qmc.Sobol(d=ndim, scramble=True)
+        raw_samples = sampler.random_base2(m=m)
+        samples = qmc.scale(raw_samples, low_bounds, upp_bounds)
+        batches = np.array_split(samples, n_batches)
+        t0 = time.time()
+        results = Parallel(n_jobs=n_cores)(
+                delayed(self._process_batch)(batch, extra_args) 
+                for batch in batches
+            )
+        dt = time.time() - t0
+        print(f"Dataset generated, total time per sample: {dt/2**m:.6f} s")
+        X = torch.from_numpy(samples)
+        y = torch.cat(results)
+        return X, y
