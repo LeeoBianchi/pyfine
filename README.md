@@ -2,6 +2,8 @@
 
 `pyfine` provides a package for with tools for fast interpolation of smooth functions through Neural Networks.
 
+If making use of it, plice cite the **paper**: https://arxiv.org/abs/2607.12953 .
+
 ## Installation for users
 You can install pyfine by cloning the repository, and doing a pip install.
 ```bash
